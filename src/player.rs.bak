@@ -1,0 +1,169 @@
+// Reproducción: las mismas llamadas a rodio que slix-player (main.rs y app.rs),
+// de cetra3, AGPL-3.0.
+use crate::{audio, db::TrackMeta};
+use qmetaobject::prelude::*;
+use std::{path::Path, time::Duration};
+
+#[derive(QObject, Default)]
+pub struct Player {
+    base: qt_base_class!(trait QObject),
+
+    songs: qt_property!(QString; CONSTANT),
+    current: qt_property!(i32; NOTIFY changed),
+    playing: qt_property!(bool; NOTIFY changed),
+    position: qt_property!(f64; NOTIFY changed),
+    duration: qt_property!(f64; NOTIFY changed),
+    volume: qt_property!(f64; NOTIFY changed),
+    changed: qt_signal!(),
+
+    play_pause: qt_method!(fn(&mut self)),
+    play_index: qt_method!(fn(&mut self, i: i32)),
+    next: qt_method!(fn(&mut self)),
+    prev: qt_method!(fn(&mut self)),
+    seek: qt_method!(fn(&mut self, fraction: f64)),
+    set_volume: qt_method!(fn(&mut self, v: f64)),
+    poll: qt_method!(fn(&mut self)),
+
+    tracks: Vec<TrackMeta>,
+    stream: Option<rodio::MixerDeviceSink>,
+    sink: Option<rodio::Player>,
+}
+
+impl Player {
+    pub fn open(folder: Option<&Path>) -> anyhow::Result<Self> {
+        let stream = rodio::DeviceSinkBuilder::open_default_sink()
+            .map_err(|e| anyhow::anyhow!("Failed to open audio output: {e}"))?;
+        let sink = rodio::Player::connect_new(stream.mixer());
+        sink.pause();
+        sink.set_volume(1.0); // valor por defecto de slix-player
+
+        let paths = match folder {
+            Some(f) => audio::collect_audio_files(f)?,
+            None => Vec::new(),
+        };
+        let tracks: Vec<TrackMeta> = paths
+            .iter()
+            .filter_map(|p| match audio::read_metadata(p) {
+                Ok((meta, _cover)) => Some(meta),
+                Err(e) => {
+                    eprintln!("Failed to read metadata for {}: {e}", p.display());
+                    None
+                }
+            })
+            .collect();
+
+        // Una línea por tema: título, duración, artista (separados por tab)
+        let clean = |s: &str| s.replace(['\t', '\n'], " ");
+        let songs: Vec<String> = tracks
+            .iter()
+            .map(|t| {
+                let secs = t.total_duration_secs as u64;
+                format!("{}\t{}:{:02}\t{}", clean(&t.title), secs / 60, secs % 60, clean(&t.artist))
+            })
+            .collect();
+
+        let mut player = Player {
+            songs: songs.join("\n").into(),
+            volume: 1.0,
+            tracks,
+            stream: Some(stream),
+            sink: Some(sink),
+            ..Default::default()
+        };
+        player.load_track(0); // queda cargado y en pausa
+        Ok(player)
+    }
+
+    fn load_track(&mut self, index: usize) -> bool {
+        let (Some(sink), Some(track)) = (&self.sink, self.tracks.get(index)) else {
+            return false;
+        };
+        sink.stop();
+        let path = &track.path;
+        match std::fs::File::open(path) {
+            Ok(file) => match rodio::Decoder::try_from(file) {
+                Ok(source) => sink.append(source),
+                Err(e) => {
+                    eprintln!("Failed to decode {}: {e}", path.display());
+                    return false;
+                }
+            },
+            Err(e) => {
+                eprintln!("Failed to open {}: {e}", path.display());
+                return false;
+            }
+        }
+        self.current = index as i32;
+        self.duration = track.total_duration_secs;
+        self.position = 0.0;
+        true
+    }
+
+    fn play_index(&mut self, i: i32) {
+        if i >= 0 && self.load_track(i as usize) {
+            if let Some(sink) = &self.sink {
+                sink.play();
+            }
+            self.playing = true;
+            self.changed();
+        }
+    }
+
+    fn play_pause(&mut self) {
+        if let Some(sink) = &self.sink {
+            if sink.is_paused() {
+                sink.play();
+            } else {
+                sink.pause();
+            }
+        }
+        self.poll();
+    }
+
+    fn next(&mut self) {
+        if self.current + 1 < self.tracks.len() as i32 {
+            self.play_index(self.current + 1);
+        }
+    }
+
+    fn prev(&mut self) {
+        if self.current > 0 {
+            self.play_index(self.current - 1);
+        }
+    }
+
+    fn seek(&mut self, fraction: f64) {
+        if let Some(sink) = &self.sink {
+            let target = Duration::from_secs_f64(fraction.clamp(0.0, 1.0) * self.duration);
+            match sink.try_seek(target) {
+                Ok(()) => self.position = target.as_secs_f64(),
+                Err(e) => eprintln!("seek error: {e}"),
+            }
+        }
+        self.changed();
+    }
+
+    fn set_volume(&mut self, v: f64) {
+        if let Some(sink) = &self.sink {
+            sink.set_volume(v as f32);
+        }
+        self.volume = v;
+        self.changed();
+    }
+
+    fn poll(&mut self) {
+        let Some(sink) = &self.sink else { return };
+        let (paused, empty) = (sink.is_paused(), sink.empty());
+        self.position = sink.get_pos().as_secs_f64().min(self.duration);
+        self.playing = !paused && !empty;
+        // Avance automático, como en slix-player
+        if !paused && empty && self.duration > 0.0 {
+            if self.current + 1 < self.tracks.len() as i32 {
+                self.play_index(self.current + 1);
+                return;
+            }
+            self.duration = 0.0;
+        }
+        self.changed();
+    }
+}

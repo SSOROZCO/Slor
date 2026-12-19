@@ -1,0 +1,19 @@
+[package]
+name = "slor"
+version = "1.0.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[dependencies]
+qmetaobject = "0.2"
+# Mismas versiones y features que slix-player
+rodio = { version = "=0.22.2", features = ["symphonia-mp3", "symphonia-flac", "symphonia-vorbis", "symphonia-wav", "symphonia-isomp4", "symphonia-aac"] }
+symphonia = { version = "=0.5.5", features = ["all"] }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+anyhow = "1"
+# Caché: las mismas versiones que slix-player
+fjall = "=3.1.13"
+bincode = { version = "=2.0.1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+dirs = "6"
+rayon = "1"
