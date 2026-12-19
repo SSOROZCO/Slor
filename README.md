@@ -11,12 +11,11 @@ No giant library, no accounts, no noise.
 ## Features
 
 - Folder-based browsing, one album per folder
-- Album cover with a colored shadow made from the cover itself
-- Real file information: format, bit depth, sample rate, and
-  LOSSLESS or LOSSY, exactly as the file is
-- Embedded lyrics when the file has them, nothing invented
+- Album cover with a coloured shadow taken from the cover itself
+- Real file information: format, bit depth, sample rate, and LOSSLESS or LOSSY, exactly as the file is
+- Embedded lyrics when present
 - Remembers your last folder, volume, Shuffle and Repeat
-- Fast folder opening with a local cache (fjall)
+- Fast folder opening with a local cache (`fjall`)
 - FLAC, MP3, M4A/AAC, OGG, WAV and more
 
 ## Install
